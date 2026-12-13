@@ -1,1 +1,19 @@
-data/
+.venv/
+__pycache__/
+*.egg-info/
+.ipynb_checkpoints/
+results/
+data/raw/
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Editor
+.vscode/
+
+# Generated outputs and raw data
+results/
+data/raw/
