@@ -34,3 +34,10 @@ def log_so3(R):
 def orthonormalise(R):
     u, _, vt = np.linalg.svd(R)
     return u @ vt
+
+
+def cross3(a, b):
+    """Fast 3-vector cross product (np.cross has large per-call overhead)."""
+    return np.array([a[1] * b[2] - a[2] * b[1],
+                     a[2] * b[0] - a[0] * b[2],
+                     a[0] * b[1] - a[1] * b[0]])

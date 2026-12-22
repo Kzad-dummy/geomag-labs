@@ -12,7 +12,7 @@ not appear in the specific force. This is why IMU dead reckoning cannot see wind
 from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
-from vehicle.rotation import log_so3
+from vehicle.rotation import log_so3, cross3
 
 G_MS2 = 9.80665
 G_UP = np.array([0.0, 0.0, G_MS2])
@@ -49,11 +49,11 @@ class Wind:
 
 
 def attitude_from_force(f_enu, yaw):
-    z = f_enu / np.linalg.norm(f_enu)
+    z = f_enu / np.sqrt(f_enu @ f_enu)
     xc = np.array([np.cos(yaw), np.sin(yaw), 0.0])
-    y = np.cross(z, xc)
-    y /= np.linalg.norm(y)
-    x = np.cross(y, z)
+    y = cross3(z, xc)
+    y /= np.sqrt(y @ y)
+    x = cross3(y, z)
     return np.column_stack([x, y, z])
 
 

@@ -55,7 +55,8 @@ Status legend: **Datasheet** = checked against the manufacturer datasheet; **VER
 | A34 | The BMM350 ("good") values for noise (190 nT x/y, 450 nT z), zero-field offset drift (25 µT), TCO (200 nT/K) and gain error (1 %) were checked against Bosch's datasheet and flyer. | Typical values from the Bosch documents. | Datasheet |
 | A35 | Datasheet "typ." bounds (for example ±25 µT) are used as the 1σ spread of a Gaussian. | Conservative: about a third of drawn instances will exceed the quoted bound on any given axis. | Judgement |
 | A36 | `misalign_deg` and `soft_iron` for all grades, and `scale_err` for the consumer and ideal grades, are not taken from datasheets. | Datasheets do not give these in a usable form. They are engineering estimates. | Judgement / VERIFY |
-| A37 | All consumer (QMC5883L-class) and ideal (RM3100-class) values are placeholders from memory. | Must be replaced with current datasheet figures. The consumer noise of 200 nT versus 190 nT for the BMM350 looks suspiciously close and should be checked first. | VERIFY |
+| A37 | Consumer data (QMC5883L-class) is correctly filled according to product specifications but ideal (RM3100-class) values are placeholders from memory. |scale_err (0.002), misalign_deg (0.1°) and temp_drift_nT_per_C (1.0) are placeholders.
+hard_iron_nT (200) is a placeholder, and soft_iron (0.005) is a judgement value. | VERIFY |
 | A38 | Grade values describe the uncalibrated (raw) sensor. The 25 µT hard-iron figure is the offset before calibration. | Calibration and its residual error are a separate model (Testing Plan §7.3). | Simplification |
 
 ### Randomness and testing

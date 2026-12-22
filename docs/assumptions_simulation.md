@@ -66,8 +66,17 @@ Status legend as in the magnetometer section: **Datasheet**, **VERIFY**, **Judge
 |----|-----------|------------------------|--------|
 | A74 | One `SeedSequence(seed)` spawns separate random streams for the environment, magnetometer, IMU, wind, trajectory and calibration. A trial is reproducible from (config, seed). | Resolves the shared-stream issue in A39 at the trial level. | Simplification |
 | A75 | The same seed gives the same hardware and environment for every method (paired comparison). | Reduces variance when comparing methods. | Simplification |
-| A76 | A trial takes about 1.5 to 2.5 s in pure Python. 1000 trials per configuration takes roughly 30 to 40 minutes on one core. | Needs multiprocessing or vectorisation before the Phase 6 sweeps. | Gap |
+| A76 | A trial takes about 1 s in pure Python after optimisation (cross products and a per-step least-squares removed). 1000 trials takes about 17 minutes on one core. `experiments/monte_carlo.py` parallelises over seeds, and results are identical for any worker count (tested). | Parallel speed-up was not benchmarked, because the development sandbox had one core. | Simplification |
 | A77 | Tests check the code against the stated model (zero-error limits, reproducibility, the zero-gradient case). They do not validate the model against hardware. | Matches the boundary stated in Testing Plan §1. | Simplification |
+
+### V&V notes (numerics and statistics)
+
+| ID | Assumption | Justification / effect | Status |
+|----|-----------|------------------------|--------|
+| A78 | Timestep convergence is checked only with deterministic error sources (fixed IMU biases and scale errors, constant wind, perfect magnetometer and calibration). Stochastic results are tied to dt = 0.05 s. | Magnetometer noise is specified per sample at one output rate (A27), so changing dt changes the noise physics, not just the numerics. | Simplification |
+| A79 | Seed independence is checked with 5 batches of 50 trials on one configuration per method (tactical IMU, "good" magnetometer, high gradient, 300 m straight outbound, no wind). | Small batches give a coarse test. CEP95 cannot be resolved at this size. | Simplification |
+
+| A80 | The analytic drift check covers the strapdown chain only (small-angle, stationary vehicle, one error source at a time). Combined and manoeuvring cases are not checked analytically. | Matches closed forms: accel bias ½bt² (exact), gyro bias gbt³/6 (0.3%), velocity and angle random walk (within sampling error). | Simplification |
 
 ### Preliminary observations (6 seeds per cell, tactical IMU, 500 m straight outbound, indicative only)
 

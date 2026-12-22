@@ -129,3 +129,11 @@ def test_methods_fly_identical_truth_until_the_return():
 def test_metrics():
     e = np.arange(1, 101, dtype=float)
     assert np.isclose(cep(e, 0.5), 50.5) and success_rate(e, 25) == 0.25
+
+
+def test_parallel_batch_matches_serial_in_seed_order():
+    from experiments.monte_carlo import run_batch
+    cfg = quick(method="imu_only", mag_grade="good", imu_grade="consumer", calibration="fit")
+    seeds = [5, 6, 7, 8]
+    a, b = run_batch(cfg, seeds, n_workers=1), run_batch(cfg, seeds, n_workers=2, chunksize=1)
+    assert np.array_equal(a["seeds"], b["seeds"]) and np.allclose(a["err"], b["err"])

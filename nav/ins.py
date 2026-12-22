@@ -13,7 +13,7 @@ See docs/assumptions.md (A41+) for the modelling choices.
 from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
-from vehicle.rotation import exp_so3
+from vehicle.rotation import exp_so3, cross3
 from vehicle.dynamics import G_UP
 from env.p4_bound import effective_gradient
 
@@ -85,10 +85,10 @@ class INSNavigator:
         w = gyro - self.bg_hat
         R_pred = self.R @ exp_so3(w * dt)                 # attitude at the sample time
         if self.attitude_aiding == "mag":
-            vm = m_cal / np.linalg.norm(m_cal)
+            vm = m_cal / np.sqrt(m_cal @ m_cal)
             vp = R_pred.T @ self.b_ref
-            vp = vp / np.linalg.norm(vp)
-            e_up = (R_pred @ np.cross(vm, vp))[2]          # heading-only: vertical axis (ENU)
+            vp = vp / np.sqrt(vp @ vp)
+            e_up = (R_pred @ cross3(vm, vp))[2]          # heading-only: vertical axis (ENU)
             R_pred = exp_so3(np.array([0.0, 0.0, self.par.kp_mag * e_up * dt])) @ R_pred
         self.R = R_pred
         a = self.R @ accel - G_UP
@@ -143,7 +143,7 @@ class GeoMagANavigator(INSNavigator):
             alpha = max(self.dt / self.par.tau_avg_s, 1.0 / self._n)
             e = B_hat - self.b0
             self._y = e if self._y is None else self._y + alpha * (e - self._y)
-            self.x_mag = np.linalg.lstsq(self.G, self._y, rcond=None)[0]
+            self.x_mag = self._Gpinv @ self._y
 
     def _on_survey_done(self):
         P, B = np.array(self._sp), np.array(self._sB)
@@ -151,6 +151,7 @@ class GeoMagANavigator(INSNavigator):
         coef, *_ = np.linalg.lstsq(A, B, rcond=None)
         self.b0 = coef[0]
         self.G = coef[1:].T if self.par.map_mode == "survey" else np.asarray(self.oracle_G, float)
+        self._Gpinv = np.linalg.pinv(self.G)
         resid = B - A @ coef
         sigma_b = float(np.sqrt(np.mean(resid ** 2)))
         g_eff = effective_gradient(self.G)
