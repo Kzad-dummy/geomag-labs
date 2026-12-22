@@ -28,6 +28,7 @@ class SimConfig:
     calibration: str = "fit"                     # fit | perfect | identity
     dt: float = 0.05
     altitude_m: float = 30.0
+    perfect_attitude: bool = False
     # environment
     background_enu: tuple | None = None          # None -> WMM at Puchong (needs pygeomag)
     regional_gradient_nt_per_km: tuple = DEFAULT_GRADIENT_NT_PER_KM
@@ -127,6 +128,8 @@ def run_trial(cfg: SimConfig, seed: int, record: bool = False) -> TrialResult:
         if phase == "init":
             nav.init_sample(gyro, accel, raw)
         else:
+            if cfg.perfect_attitude:
+                nav.R_override = tr["R"]
             nav.update(gyro, accel, raw)
         if record:
             hist["t"].append(t); hist["p"].append(tr["p"]); hist["p_est"].append(nav.p.copy())

@@ -54,6 +54,7 @@ class INSNavigator:
         self._arrived_s = 0.0
         self.done = False
         self.info = dict(observable=None, homing=False, sigma_pos_pred=None)
+        self.R_override = None
 
     # ---- launch ritual -------------------------------------------------------------
     def init_sample(self, gyro, accel, mag_raw):
@@ -90,7 +91,7 @@ class INSNavigator:
             vp = vp / np.sqrt(vp @ vp)
             e_up = (R_pred @ cross3(vm, vp))[2]          # heading-only: vertical axis (ENU)
             R_pred = exp_so3(np.array([0.0, 0.0, self.par.kp_mag * e_up * dt])) @ R_pred
-        self.R = R_pred
+        self.R = R_pred if self.R_override is None else self.R_override
         a = self.R @ accel - G_UP
         self.v = self.v + a * dt
         self.p = self.p + self.v * dt
@@ -159,7 +160,7 @@ class GeoMagANavigator(INSNavigator):
         # error, otherwise noise alone looks like a gradient (zero-gradient false positive).
         cov = np.linalg.inv(A.T @ A) * sigma_b ** 2
         sigma_g = float(np.sqrt(np.max(np.diag(cov)[1:])))
-        significant = g_eff > self.par.gradient_snr * sigma_g
+        significant = self.par.map_mode == "oracle" or g_eff > self.par.gradient_snr * sigma_g
         alpha = self.dt / self.par.tau_avg_s
         n_eff = (2.0 - alpha) / alpha
         sig = sigma_b / (g_eff * np.sqrt(n_eff)) if g_eff > 0 else np.inf
