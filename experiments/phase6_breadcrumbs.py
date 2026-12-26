@@ -1,0 +1,202 @@
+"""Phase 6: magnetic breadcrumbs from surface objects, fused with gyro/accelerometer.
+
+Outbound: record anomaly breadcrumbs at INS-estimated positions.
+Return:   retrace them; a particle filter corrects INS drift against the trail.
+Anomaly:  'mag' = |measured| - |Earth|      'vec' = R_ins @ measured - Earth vector
+
+Assumptions (state these with any result): perfect calibration, no wind, no motor
+interference, constant altitude, objects modelled as point dipoles / long cables, and
+moment sizes that are illustrative, not measured.
+"""
+from concurrent.futures import ProcessPoolExecutor
+
+import numpy as np
+
+from env.fields import wmm_background, wire_field
+from sensors.calibration import Calibration
+from sensors.imu import IMU, IMU_GRADES
+from sensors.magnetometer import GRADES, Magnetometer
+from vehicle import trajectories as traj
+from vehicle.dynamics import G_UP, Vehicle, VehicleSpec, Wind, WindSpec
+from vehicle.rotation import exp_so3
+
+DT, BLOCK = 0.05, 20          # 20 Hz sensors, one breadcrumb / filter update per second
+N_PART = 600
+SUCCESS_M = 50.0
+
+# median dipole moment (A m^2); 0 = produces no static field
+MATERIALS = {
+    "steel_structure": 3000.0, "reinforced_concrete": 1000.0, "steel_vehicle": 300.0,
+    "iron_rich_rock": 500.0, "permanent_magnet": 5.0,
+    "aluminium": 0.0, "copper": 0.0, "wood": 0.0, "plastic": 0.0, "plain_concrete": 0.0,
+}
+SCENES = {
+    "mixed": list(MATERIALS) + ["dc_cable"],
+    "ferrous": ["steel_structure", "reinforced_concrete", "steel_vehicle"],
+    "rock_magnet": ["iron_rich_rock", "permanent_magnet"],
+    "cables": ["dc_cable"],
+    "non_magnetic": ["aluminium", "copper", "wood", "plastic", "plain_concrete"],
+}
+
+
+class Scene:
+    def __init__(self, kind, b0, rng, n_objects=300, half=500.0):
+        pos, mom, self.cables = [], [], []
+        e = b0 / np.linalg.norm(b0)
+        for name in rng.choice(SCENES[kind], n_objects):
+            xy = rng.uniform(-half, half, 2)
+            if name == "dc_cable":
+                if len(self.cables) < 6:
+                    a = rng.uniform(0, np.pi)
+                    self.cables.append((np.r_[xy, 0.0], np.r_[np.cos(a), np.sin(a), 0.0],
+                                        rng.uniform(10, 80)))
+                continue
+            m = MATERIALS[name] * rng.lognormal(0, 0.7)
+            if m > 0:
+                d = rng.normal(size=3)
+                d = 0.6 * e + 0.4 * d / np.linalg.norm(d)     # induced + remanent
+                pos.append(np.r_[xy, 0.0])
+                mom.append(m * d / np.linalg.norm(d))
+        self.pos = np.array(pos).reshape(-1, 3)
+        self.mom = np.array(mom).reshape(-1, 3)
+        self.b0 = b0
+
+    def field(self, p):
+        r = p - self.pos
+        d = np.linalg.norm(r, axis=1)[:, None]
+        mr = np.sum(self.mom * r, axis=1)[:, None]
+        b = self.b0 + 100.0 * np.sum(3 * mr * r / d**5 - self.mom / d**3, axis=0)
+        for point, u, current in self.cables:
+            b = b + wire_field(p, point, u, current)
+        return b
+
+
+def run_trial(job):
+    scene_kind, alt, grade, imu_grade, mode, use_mag, seed, dist, q_mult, conf = job
+    s_scene, s_mag, s_imu, s_path, s_pf = np.random.SeedSequence(seed).spawn(5)
+    b0 = wmm_background(3.0, 101.6, 0.05, 2026.96)
+    scene = Scene(scene_kind, b0, np.random.default_rng(s_scene),
+                  n_objects=int(300 * (dist / 500)**2), half=dist)
+    mag = Magnetometer(GRADES[grade], seed=s_mag)
+    imu = IMU(IMU_GRADES[imu_grade], DT, seed=s_imu)
+    cal = Calibration.perfect(mag)
+    veh = Vehicle(np.array([0.0, 0.0, alt]), DT, VehicleSpec(),
+                  Wind(WindSpec(), DT, np.random.default_rng(0)))
+    rng = np.random.default_rng(s_pf)
+
+    R, p, v, bg = veh.R.copy(), veh.p[:2].copy(), np.zeros(2), np.zeros(3)
+
+    def step(cmd):
+        nonlocal R, p, v
+        tr = veh.step(cmd)
+        gyro, accel = imu.measure(tr["omega_b"], tr["f_b"])
+        m = cal.apply(mag.measure(scene.field(tr["p"]), tr["R"])[0])
+        R = R @ exp_so3((gyro - bg) * DT)
+        a = (R @ accel - G_UP)[:2]
+        v = v + a * DT
+        p = p + v * DT
+        z = [np.linalg.norm(m) - np.linalg.norm(b0)] if mode == "mag" else R @ m - b0
+        return np.asarray(z, float)
+
+    # ground alignment (30 s): estimate gyro bias
+    gyros = [imu.measure(np.zeros(3), R.T @ G_UP)[0] for _ in range(600)]
+    bg = np.mean(gyros, axis=0)
+
+    # outbound: record breadcrumbs
+    cmds = traj.random_walk_outbound(dist, 8.0, 45.0, DT, np.random.default_rng(s_path))
+    crumbs_p, crumbs_z = [np.zeros(2)], []
+    zs = []
+    for c in cmds:
+        zs.append(step(c))
+        if len(zs) == BLOCK:
+            if not crumbs_z:
+                crumbs_z.append(zs[0])
+            crumbs_p.append(p - v * DT * BLOCK / 2)
+            crumbs_z.append(np.mean(zs, axis=0))
+            zs = []
+    P, Z = np.array(crumbs_p), np.array(crumbs_z)
+
+    sz = GRADES[grade].sigma_z_nT or GRADES[grade].sigma_nT
+    sigma = sz / np.sqrt(BLOCK) * np.sqrt(2)               # trail and live readings
+    informative = use_mag and np.max(np.std(Z, axis=0)) > 2 * sigma
+    slope = np.median(np.linalg.norm(np.diff(Z, axis=0), axis=1)
+                      / np.maximum(np.linalg.norm(np.diff(P, axis=0), axis=1), 1.0))
+
+    # return: particle filter over [position, velocity, acceleration bias]
+    q = 1.0 if imu_grade == "tactical" else 8.0          # filter noise matched to IMU grade
+    X = np.zeros((N_PART, 6))
+    X[:, :2] = p + rng.normal(0, 5 * q, (N_PART, 2))
+    X[:, 2:4] = v + rng.normal(0, 0.2 * q, (N_PART, 2))
+    X[:, 4:] = rng.normal(0, 0.005 * q, (N_PART, 2))
+    est, progress = p.copy(), len(P) - 1
+    zs, v_prev, p_prev = [], v.copy(), p.copy()
+    W = np.full(N_PART, 1.0 / N_PART)                      # weights carry over until resampling
+
+    for k in range(int((dist / 4 + 75) / DT)):
+        # follow the trail backwards from the estimated position
+        lo = max(progress - 6, 0)
+        progress = lo + int(np.argmin(np.linalg.norm(P[lo:progress + 1] - est, axis=1)))
+        d = P[max(progress - 3, 0)] - est
+        r = np.linalg.norm(d)
+        if progress <= 3 and np.linalg.norm(est) < 5.0:
+            break
+        zs.append(step(min(8.0, 0.5 * r) * d / max(r, 1e-6)))
+        if len(zs) < BLOCK:
+            est = est + (X[:, 2:4].mean(axis=0)) * DT
+            continue
+
+        T = BLOCK * DT
+        dv = v - v_prev                                    # INS increments this block
+        dp = p - p_prev - v_prev * T
+        X[:, :2] += X[:, 2:4] * T + dp + 0.5 * X[:, 4:] * T**2 + rng.normal(0, 0.03 * q * q_mult, (N_PART, 2))
+        X[:, 2:4] += dv + X[:, 4:] * T + rng.normal(0, 0.03 * q * q_mult, (N_PART, 2))
+        X[:, 4:] += rng.normal(0, 0.0005 * q * q_mult, (N_PART, 2))
+        v_prev, p_prev = v.copy(), p.copy()
+        z = np.mean(zs, axis=0)
+        zs = []
+        w = W
+        if informative:
+            dist = np.linalg.norm(X[:, None, :2] - P[None], axis=2)
+            near = np.argsort(dist, axis=1)[:, :3]
+            dn = np.take_along_axis(dist, near, axis=1)
+            wt = 1.0 / (dn + 1.0)
+            pred = np.sum(Z[near] * wt[..., None], axis=1) / wt.sum(axis=1)[:, None]
+            s2 = sigma**2 + (slope * dn[:, 0])**2          # trust the map less away from it
+            ll = -0.5 * np.sum((z - pred)**2, axis=1) / s2 - 0.5 * len(z) * np.log(s2)
+            lik = np.exp(0.5 * (ll - ll.max()))            # tempered: errors are correlated
+            # use the match only if it singles out few enough particles (conf=1: always)
+            if lik.sum()**2 / np.sum(lik**2) < conf * N_PART:
+                w = W * (lik + 1e-12)
+                w = w / w.sum()
+        W = w
+        est = w @ X[:, :2]
+        if 1.0 / np.sum(w**2) < N_PART / 2:                # systematic resampling
+            u = (rng.random() + np.arange(N_PART)) / N_PART
+            X = X[np.minimum(np.searchsorted(np.cumsum(w), u), N_PART - 1)]
+            W = np.full(N_PART, 1.0 / N_PART)
+
+    return float(np.hypot(*veh.p[:2]))
+
+
+def run(scene, alt, grade, mode="mag", use_mag=True, imu="tactical", n=100, workers=4, dist=500.0,
+        q_mult=1.0, conf=1.0, first_seed=0):
+    jobs = [(scene, alt, grade, imu, mode, use_mag, s, dist, q_mult, conf)
+            for s in range(first_seed, first_seed + n)]
+    with ProcessPoolExecutor(max_workers=workers) as ex:
+        return np.array(list(ex.map(run_trial, jobs, chunksize=2)))
+
+
+def report(label, e):
+    print(f"{label:38s} median {np.median(e):7.1f} m   95th {np.percentile(e, 95):7.1f} m   "
+          f"within {SUCCESS_M:.0f} m {100 * np.mean(e <= SUCCESS_M):3.0f}%", flush=True)
+
+
+if __name__ == "__main__":
+    for alt in (10, 20, 30):
+        report(f"{alt} m  no magnetics (INS only)", run("mixed", alt, "good", use_mag=False))
+        for grade in ("good", "ideal"):
+            for mode in ("mag", "vec"):
+                report(f"{alt} m  mixed  {grade:5s}  {mode}", run("mixed", alt, grade, mode))
+    print("\nBy object type (20 m, ideal sensor, magnitude only)")
+    for scene in ("ferrous", "rock_magnet", "cables", "non_magnetic"):
+        report(scene, run(scene, 20, "ideal"))
