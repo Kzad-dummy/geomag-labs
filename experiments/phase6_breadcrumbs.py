@@ -11,6 +11,7 @@ moment sizes that are illustrative, not measured.
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from env.fields import wmm_background, wire_field
 from sensors.calibration import Calibration
@@ -40,13 +41,13 @@ SCENES = {
 
 
 class Scene:
-    def __init__(self, kind, b0, rng, n_objects=300, half=500.0):
+    def __init__(self, kind, b0, rng, n_objects=300, half=500.0, max_cables=6):
         pos, mom, self.cables = [], [], []
         e = b0 / np.linalg.norm(b0)
         for name in rng.choice(SCENES[kind], n_objects):
             xy = rng.uniform(-half, half, 2)
             if name == "dc_cable":
-                if len(self.cables) < 6:
+                if len(self.cables) < max_cables:
                     a = rng.uniform(0, np.pi)
                     self.cables.append((np.r_[xy, 0.0], np.r_[np.cos(a), np.sin(a), 0.0],
                                         rng.uniform(10, 80)))
@@ -72,11 +73,12 @@ class Scene:
 
 
 def run_trial(job):
-    scene_kind, alt, grade, imu_grade, mode, use_mag, seed, dist, q_mult, conf = job
+    scene_kind, alt, grade, imu_grade, mode, use_mag, seed, dist, q_mult, conf, density, every, seq, beta = job
     s_scene, s_mag, s_imu, s_path, s_pf = np.random.SeedSequence(seed).spawn(5)
     b0 = wmm_background(3.0, 101.6, 0.05, 2026.96)
     scene = Scene(scene_kind, b0, np.random.default_rng(s_scene),
-                  n_objects=int(300 * (dist / 500)**2), half=dist)
+                  n_objects=int(300 * density * (dist / 500)**2), half=dist,
+                  max_cables=int(6 * density))
     mag = Magnetometer(GRADES[grade], seed=s_mag)
     imu = IMU(IMU_GRADES[imu_grade], DT, seed=s_imu)
     cal = Calibration.perfect(mag)
@@ -105,22 +107,25 @@ def run_trial(job):
     # outbound: record breadcrumbs
     cmds = traj.random_walk_outbound(dist, 8.0, 45.0, DT, np.random.default_rng(s_path))
     crumbs_p, crumbs_z = [np.zeros(2)], []
-    zs = []
-    for c in cmds:
+    zs, ps = [], []
+    for n, c in enumerate(cmds, 1):
         zs.append(step(c))
-        if len(zs) == BLOCK:
+        ps.append(p.copy())
+        if n >= BLOCK and n % every == 0:
             if not crumbs_z:
                 crumbs_z.append(zs[0])
-            crumbs_p.append(p - v * DT * BLOCK / 2)
-            crumbs_z.append(np.mean(zs, axis=0))
-            zs = []
+            crumbs_p.append(np.mean(ps[-BLOCK:], axis=0))
+            crumbs_z.append(np.mean(zs[-BLOCK:], axis=0))
     P, Z = np.array(crumbs_p), np.array(crumbs_z)
 
     sz = GRADES[grade].sigma_z_nT or GRADES[grade].sigma_nT
     sigma = sz / np.sqrt(BLOCK) * np.sqrt(2)               # trail and live readings
+    k_c = max(BLOCK // every, 1)                           # crumbs per second of flight
+    tree = cKDTree(P)
     informative = use_mag and np.max(np.std(Z, axis=0)) > 2 * sigma
-    slope = np.median(np.linalg.norm(np.diff(Z, axis=0), axis=1)
-                      / np.maximum(np.linalg.norm(np.diff(P, axis=0), axis=1), 1.0))
+    slope = np.median(np.linalg.norm(np.diff(Z[::k_c], axis=0), axis=1)
+                      / np.maximum(np.linalg.norm(np.diff(P[::k_c], axis=0), axis=1), 1.0))
+    window = []                                            # last `seq` (reading, INS position)
 
     # return: particle filter over [position, velocity, acceleration bias]
     q = 1.0 if imu_grade == "tactical" else 8.0          # filter noise matched to IMU grade
@@ -134,11 +139,11 @@ def run_trial(job):
 
     for k in range(int((dist / 4 + 75) / DT)):
         # follow the trail backwards from the estimated position
-        lo = max(progress - 6, 0)
+        lo = max(progress - 6 * k_c, 0)
         progress = lo + int(np.argmin(np.linalg.norm(P[lo:progress + 1] - est, axis=1)))
-        d = P[max(progress - 3, 0)] - est
+        d = P[max(progress - 3 * k_c, 0)] - est
         r = np.linalg.norm(d)
-        if progress <= 3 and np.linalg.norm(est) < 5.0:
+        if progress <= 3 * k_c and np.linalg.norm(est) < 5.0:
             break
         zs.append(step(min(8.0, 0.5 * r) * d / max(r, 1e-6)))
         if len(zs) < BLOCK:
@@ -156,14 +161,20 @@ def run_trial(job):
         zs = []
         w = W
         if informative:
-            dist = np.linalg.norm(X[:, None, :2] - P[None], axis=2)
-            near = np.argsort(dist, axis=1)[:, :3]
-            dn = np.take_along_axis(dist, near, axis=1)
-            wt = 1.0 / (dn + 1.0)
-            pred = np.sum(Z[near] * wt[..., None], axis=1) / wt.sum(axis=1)[:, None]
-            s2 = sigma**2 + (slope * dn[:, 0])**2          # trust the map less away from it
-            ll = -0.5 * np.sum((z - pred)**2, axis=1) / s2 - 0.5 * len(z) * np.log(s2)
-            lik = np.exp(0.5 * (ll - ll.max()))            # tempered: errors are correlated
+            window.append((z, p.copy(), v.copy()))
+            del window[:-seq]
+            # score each particle on the whole recent track, not just the latest reading
+            total = 0.0
+            for age, (zt, pt, _) in enumerate(reversed(window)):
+                tau = age * T
+                past = X[:, :2] - (p - pt) - (X[:, 2:4] - v) * tau
+                dn, near = tree.query(past, k=3)
+                wt = 1.0 / (dn + 1.0)
+                pred = np.sum(Z[near] * wt[..., None], axis=1) / wt.sum(axis=1)[:, None]
+                s2 = sigma**2 + (slope * dn[:, 0])**2      # trust the map less away from it
+                total = total - 0.5 * np.sum((zt - pred)**2, axis=1) / s2 - 0.5 * len(zt) * np.log(s2)
+            ll = total * beta / len(window)**0.5
+            lik = np.exp(ll - ll.max())                    # tempered: errors are correlated
             # use the match only if it singles out few enough particles (conf=1: always)
             if lik.sum()**2 / np.sum(lik**2) < conf * N_PART:
                 w = W * (lik + 1e-12)
@@ -179,8 +190,8 @@ def run_trial(job):
 
 
 def run(scene, alt, grade, mode="mag", use_mag=True, imu="tactical", n=100, workers=4, dist=500.0,
-        q_mult=1.0, conf=1.0, first_seed=0):
-    jobs = [(scene, alt, grade, imu, mode, use_mag, s, dist, q_mult, conf)
+        q_mult=1.0, conf=1.0, first_seed=0, density=1.0, every=20, seq=1, beta=0.5):
+    jobs = [(scene, alt, grade, imu, mode, use_mag, s, dist, q_mult, conf, density, every, seq, beta)
             for s in range(first_seed, first_seed + n)]
     with ProcessPoolExecutor(max_workers=workers) as ex:
         return np.array(list(ex.map(run_trial, jobs, chunksize=2)))
