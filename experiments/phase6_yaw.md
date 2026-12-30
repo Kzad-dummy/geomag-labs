@@ -1,7 +1,7 @@
 # Does turning round matter?
 
 **Script:** `phase6_yaw.py`  
-**Status:** **Preliminary.** 30 flights run by Claude; our 200-flight run is pending.
+**Status:** **Valid as a what-if.** Our 200-flight run (seeds 4000-4199). Flow error sizes are assumed.
 
 ## Question
 
@@ -19,10 +19,12 @@ Does body-fixed flow error cancel only because the drone turns to face home?
 
 ## Results
 
-| Return | Flow only: median, success | Flow + breadcrumbs |
-|---|---|---|
-| Turns round | 5.2 m, 100% | 3.4 m, 100% |
-| Keeps heading | 51.9 m, 47% | 39.9 m, 53% |
+| Return | Method | Median | 95th | Success |
+|---|---|---|---|---|
+| Turns round | Flow only | 5.2 m | 8.7 m | 100% |
+| Turns round | Flow + breadcrumbs | 3.6 m | 8.1 m | 100% |
+| Keeps heading | Flow only | 61.6 m | 117.6 m | 34% |
+| Keeps heading | Flow + breadcrumbs | 53.5 m | 141.1 m | 45% |
 
 ## Evaluation
 
@@ -32,4 +34,4 @@ Does body-fixed flow error cancel only because the drone turns to face home?
 
 ## Next step we took
 
-Run the 200-flight version, then measure a real flow sensor on an out-and-back line.
+Next: test leftover magnetometer calibration error, which turning round may make worse, and measure a real flow sensor on an out-and-back line.
