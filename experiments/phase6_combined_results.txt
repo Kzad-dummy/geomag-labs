@@ -1,0 +1,12 @@
+NE 0.00  flow only | 5.5 | 9.2 | 100
+NE 0.00  + crumbs, good | 5.5 | 9.2 | 100
+NE 0.00  + crumbs, ideal | 3.7 | 9.8 | 100
+NE 0.05  flow only | 15.0 | 34.4 | 100
+NE 0.05  + crumbs, good | 15.0 | 34.4 | 100
+NE 0.05  + crumbs, ideal | 12.5 | 28.9 | 100
+NE 0.10  flow only | 28.5 | 64.0 | 84
+NE 0.10  + crumbs, good | 28.5 | 64.0 | 84
+NE 0.10  + crumbs, ideal | 23.1 | 67.2 | 88
+NE 0.20  flow only | 56.9 | 130.3 | 40
+NE 0.20  + crumbs, good | 56.9 | 130.3 | 40
+NE 0.20  + crumbs, ideal | 53.0 | 144.3 | 47

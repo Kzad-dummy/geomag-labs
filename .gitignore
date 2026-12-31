@@ -17,3 +17,6 @@ __pycache__/
 # Generated outputs and raw data
 results/
 data/raw/
+
+RESULTS_README.md
+MEETING_1.md

@@ -1,0 +1,6 @@
+tactical imu_only      median    64.8 m  95th   160.1 m  within 50 m  32%  timed out   0%
+tactical heading_aided median    63.0 m  95th   157.8 m  within 50 m  32%  timed out   0%
+tactical geomag_a      median    87.3 m  95th   230.4 m  within 50 m  32%  timed out   0%
+consumer imu_only      median  5247.1 m  95th  6095.1 m  within 50 m   0%  timed out  94%
+consumer heading_aided median  5243.2 m  95th  6085.8 m  within 50 m   0%  timed out  95%
+consumer geomag_a      median  5013.7 m  95th  6069.4 m  within 50 m   0%  timed out  79%

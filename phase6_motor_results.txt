@@ -1,0 +1,11 @@
+flow only | 5.5 | 8.6 | 100
+no motor offset | 3.7 | 9.5 | 99
+  50 nT  none | 8.3 | 177.2 | 80
+  50 nT  spin | 4.0 | 10.6 | 100
+  50 nT  current | 3.6 | 8.2 | 100
+ 200 nT  none | 182.2 | 206.4 | 15
+ 200 nT  spin | 6.7 | 17.2 | 96
+ 200 nT  current | 4.2 | 9.7 | 100
+1000 nT  none | 182.9 | 213.9 | 7
+1000 nT  spin | 9.2 | 187.4 | 77
+1000 nT  current | 4.6 | 10.4 | 100
