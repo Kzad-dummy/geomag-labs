@@ -1,9 +1,10 @@
+# Runtime
 numpy
 scipy
-matplotlib
-pandas
-pyyaml
-pytest
-tqdm
-jupyter
 pygeomag
+
+# Plots
+matplotlib
+
+# Tests
+pytest
